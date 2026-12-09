@@ -1,0 +1,65 @@
+name: Laravel CI
+
+# Se ejecuta en cada push (cualquier rama) y en cada pull request hacia main
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+jobs:
+  laravel-tests:
+    name: Pruebas Laravel (PHP 8.3 + SQLite)
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Clonar repositorio
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+
+      # 2. Instalar PHP
+      - name: Instalar PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, dom, curl, libxml, zip, pdo, sqlite, pdo_sqlite, gd, fileinfo
+          coverage: none
+
+      # 3. Instalar dependencias Composer
+      - name: Obtener carpeta de caché de Composer
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Caché de Composer
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ runner.os }}-${{ hashFiles('composer.json', 'composer.lock') }}
+          restore-keys: composer-${{ runner.os }}-
+
+      - name: Instalar dependencias con Composer
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      # 4. Configurar entorno
+      - name: Configurar entorno (.env y APP_KEY)
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      - name: Permisos de storage y cache
+        run: chmod -R 775 storage bootstrap/cache
+
+      # 5. Configurar SQLite para pruebas
+      - name: Crear base de datos SQLite
+        run: touch database/database.sqlite
+
+      # 6. Migraciones
+      - name: Ejecutar migraciones
+        run: php artisan migrate --force
+
+      # 7. Seeders
+      - name: Ejecutar seeders
+        run: php artisan db:seed --force
+
+      # 8. Pruebas automáticas (phpunit.xml usa SQLite en memoria para no tocar los datos anteriores)
+      - name: Ejecutar pruebas automáticas
+        run: php artisan test

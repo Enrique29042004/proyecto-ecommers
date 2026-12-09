@@ -1,45 +1,27 @@
-# Mini E-commerce Laravel (2FA, Policies, Discos, Mailables)
+# Mini E-commerce Laravel (2FA, Policies, CI y despliegue en Railway)
 
-Estos archivos se **superponen sobre un proyecto Laravel 11 o 12 nuevo** (no incluyen `vendor/`).
+Laravel 12 · PHP 8.2+ · Autenticación manual con 2FA · Policies · GitHub Actions · Docker/Railway.
 
-## 1. Instalación
+Este repositorio ya es un proyecto Laravel **completo** (incluye `composer.json`, `artisan`, etc.). Solo faltan `vendor/` y `.env`, que se generan con los pasos de abajo.
 
-```bash
-composer create-project laravel/laravel ecommerce
-cd ecommerce
-```
+## 1. Ejecutarlo en tu PC
 
-Copia el contenido de esta carpeta dentro de `ecommerce/` **reemplazando** los archivos existentes
-(`bootstrap/app.php`, `config/auth.php`, `config/filesystems.php`, `routes/web.php`, `app/Http/Controllers/Controller.php`, `database/seeders/DatabaseSeeder.php`).
-
-Borra lo que sobra del proyecto base:
+Requisitos: PHP 8.2 o superior con las extensiones `pdo_sqlite`, `mbstring`, `zip`, `gd` y `fileinfo`, y [Composer](https://getcomposer.org).
 
 ```bash
-rm database/migrations/0001_01_01_000000_create_users_table.php   # usamos la tabla "usuarios"
-rm app/Models/User.php
-rm database/factories/UserFactory.php
-```
-
-## 2. `.env`
-
-```env
-APP_URL=http://localhost:8000
-DB_CONNECTION=sqlite            # o mysql con tus credenciales
-SESSION_DRIVER=file             # la tabla sessions venía en la migración borrada
-CACHE_STORE=file
-MAIL_MAILER=log                 # el correo se escribe en storage/logs/laravel.log
-# Para correo real (Mailtrap/Gmail) cambia MAIL_MAILER=smtp y rellena MAIL_HOST, MAIL_PORT, MAIL_USERNAME...
-```
-
-## 3. Arranque
-
-```bash
+composer install
+cp .env.example .env            # en Windows (CMD): copy .env.example .env
+php artisan key:generate
+touch database/database.sqlite  # en Windows (CMD): type nul > database\database.sqlite
 php artisan migrate:fresh --seed
 php artisan storage:link
-php artisan serve
+php artisan serve               # http://localhost:8000
 ```
 
-## 4. Cuentas de prueba
+Con `MAIL_MAILER=log` (valor por defecto) el código 2FA no se envía por correo: aparece en `storage/logs/laravel.log` (busca "Tu código de verificación").
+La bitácora de logins queda en `storage/logs/login.log`.
+
+### Cuentas de prueba
 
 | Rol | Usuario | Contraseña |
 |---|---|---|
@@ -48,10 +30,49 @@ php artisan serve
 | Vendedor (cliente) | `vendedor1` … `vendedor6` | `Password123` |
 | Comprador (cliente) | `comprador1` … `comprador10` | `Password123` |
 
-Con `MAIL_MAILER=log`, el código 2FA aparece en `storage/logs/laravel.log` (busca "Tu código de verificación").
-La bitácora de logins queda en `storage/logs/login.log`.
+## 2. Pruebas automáticas
 
-## 5. Mapa de archivos por punto de la lista de verificación
+```bash
+php artisan test
+```
+
+Las pruebas usan SQLite en memoria (ver `phpunit.xml`), así que no tocan tu base de datos de desarrollo. Están en `tests/Feature/`:
+
+| Archivo | Qué valida |
+|---|---|
+| `AutenticacionTest.php` | Login responde 200; `/` y `/admin/dashboard` exigen sesión; login incorrecto muestra error; login correcto genera y envía el código 2FA; código 2FA correcto, incorrecto y expirado |
+| `ProductoTest.php` | Usuario autenticado ve el catálogo; un cliente registra un producto con imagen (queda en BD y en disco); datos inválidos no se guardan |
+| `PoliticasAccesoTest.php` | Cliente → 403 en el dashboard; administrador → 200; gerente no publica productos ni edita a otro gerente; el ticket privado solo lo ve quien participa en la venta |
+
+## 3. Integración Continua (GitHub Actions)
+
+`.github/workflows/laravel.yml` se ejecuta en cada `push` y en cada pull request hacia `main`. Pasos: clonar repositorio → instalar PHP 8.3 → `composer install` → configurar `.env` y `APP_KEY` → crear SQLite → `migrate` → `db:seed` → `php artisan test`.
+
+## 4. Despliegue en Railway
+
+El despliegue usa el `Dockerfile` (PHP 8.3 + Apache) y `railway.json`. Al arrancar, `docker/start.sh` ejecuta `migrate --force` y, si `RUN_SEEDERS=true`, los seeders.
+
+Variables de entorno que debe tener el servicio web en Railway:
+
+| Variable | Valor |
+|---|---|
+| `APP_NAME` | `Mini E-commerce` |
+| `APP_ENV` | `production` |
+| `APP_DEBUG` | `false` |
+| `APP_KEY` | resultado de `php artisan key:generate --show` (empieza con `base64:`) |
+| `APP_URL` | la URL pública que asigne Railway (`https://...up.railway.app`) |
+| `DB_CONNECTION` | `mysql` |
+| `DB_HOST` / `DB_PORT` / `DB_DATABASE` / `DB_USERNAME` / `DB_PASSWORD` | `${{MySQL.MYSQLHOST}}`, `${{MySQL.MYSQLPORT}}`, `${{MySQL.MYSQLDATABASE}}`, `${{MySQL.MYSQLUSER}}`, `${{MySQL.MYSQLPASSWORD}}` (el nombre `MySQL` debe coincidir con el de tu servicio de base de datos) |
+| `SESSION_DRIVER` / `CACHE_STORE` / `QUEUE_CONNECTION` | `file` / `file` / `sync` |
+| `LOG_CHANNEL` | `stderr` (así los logs, incluido el código 2FA, se ven en Railway) |
+| `MAIL_MAILER` | `log` (o `smtp` con `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` para correo real) |
+| `RUN_SEEDERS` | `true` |
+
+### Despliegue continuo (CD)
+
+El servicio de Railway está conectado al repositorio de GitHub (rama `main`) con **Autodeploy** y **Wait for CI** activados: cada push a `main` dispara el pipeline de GitHub Actions y Railway solo despliega si las pruebas pasan.
+
+## Mapa de archivos (Mini Proyecto anterior)
 
 | Punto | Archivos |
 |---|---|
@@ -65,22 +86,3 @@ La bitácora de logins queda en `storage/logs/login.log`.
 | 9. CRUDs | `ProductoController@store`, `VentaController@validar`, `CategoriaController@update` |
 | 10. Validaciones | `app/Http/Requests/*` |
 
-## 6. Cómo generar las evidencias (capturas)
-
-1. **2FA**: login con `admin`/`nimda` → copia el código del log → prueba un código erróneo, uno correcto y uno expirado
-   (para expirarlo: `UPDATE codigos_2fa SET expira_en = datetime('now','-1 minute')` en tu cliente de BD, o espera 5 min).
-2. **Archivos**: entra como `vendedor1`, crea un producto con 2–3 imágenes. Entra como `comprador1`, compra un producto
-   subiendo un ticket (PDF/PNG). Muestra `storage/app/public/productos/...` y `storage/app/private/tickets_privados/tickets/...`.
-   Intenta abrir el ticket con otro cliente (403).
-3. **Policies**: recorre cada rol y toma capturas de acceso permitido y denegado (403): gerente editando un gerente → 403, cliente abriendo ticket ajeno → 403, cliente en `/admin/dashboard` → 403.
-4. **Notificaciones**: entra como `gerente1`, valida una venta pendiente y captura los dos correos en el log (o Mailtrap).
-5. **Dashboard**: como `admin`, `/admin/dashboard`.
-6. **Validaciones**: crea un producto con nombre vacío, precio `-5`, sin categorías y un PDF como imagen.
-
-## 7. Notas
-
-- El código no pudo ejecutarse en el entorno donde se generó (sin red para instalar Laravel); solo se verificó la sintaxis PHP.
-  Si al correrlo ves algún error, pégalo y lo corregimos.
-- No se usa ningún paquete de autenticación; el 2FA es completamente manual.
-- Ni controladores ni vistas comparan roles con `if`: todo pasa por Policies (`authorize`, `@can`). Los `if/match` de rol viven solo dentro de las Policies.
-- Las consultas del dashboard usan solo relaciones Eloquent (sin `DB::raw` ni SQL directo). `DB::transaction` se usa únicamente para agrupar el cambio de estado y el descuento de stock.
